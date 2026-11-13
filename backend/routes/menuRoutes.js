@@ -1,82 +1,91 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Menu from '../models/Menu.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireRole } from '../middleware/auth.js';
+import { sameId, vendorOf } from '../utils/ownership.js';
 
 const router = express.Router();
+const EDITABLE = ['itemName', 'description', 'price', 'category', 'isAvailable', 'image'];
 
-// @route   POST /api/menus
-// @desc    Create a menu item
-// @access  Private (Vendor only)
-router.post('/', protect, async (req, res) => {
+// Loads the menu item and checks the logged-in vendor owns it.
+const loadOwnedItem = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    res.status(404).json({ message: 'Menu item not found' });
+    return null;
+  }
+  const [menuItem, vendor] = await Promise.all([Menu.findById(req.params.id), vendorOf(req.user)]);
+  if (!menuItem) {
+    res.status(404).json({ message: 'Menu item not found' });
+    return null;
+  }
+  if (!vendor || !sameId(menuItem.vendorId, vendor._id)) {
+    res.status(403).json({ message: 'You can only manage your own menu' });
+    return null;
+  }
+  return menuItem;
+};
+
+// POST /api/menus — create a menu item (vendor, own stall only)
+router.post('/', protect, requireRole('vendor'), async (req, res, next) => {
   try {
-    const { vendorId, itemName, description, price, category, isAvailable } = req.body;
+    const vendor = await vendorOf(req.user);
+    if (!vendor) return res.status(404).json({ message: 'Vendor profile not found' });
+    if (req.body.vendorId && !sameId(req.body.vendorId, vendor._id)) {
+      return res.status(403).json({ message: 'You can only add items to your own menu' });
+    }
 
+    const { itemName, description, price, category, isAvailable, image } = req.body;
     const menuItem = await Menu.create({
-      vendorId,
+      vendorId: vendor._id,
       itemName,
-      description: description || '',
+      description: description ?? '',
       price,
       category: category || 'Other',
-      isAvailable: isAvailable !== undefined ? isAvailable : true
+      isAvailable: isAvailable ?? true,
+      image: image ?? '',
     });
-
-    res.status(201).json(menuItem);
+    return res.status(201).json(menuItem);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    if (error.name === 'ValidationError') return res.status(400).json({ message: error.message });
+    return next(error);
   }
 });
 
-// @route   GET /api/menus/:vendorId
-// @desc    Get all menu items for a vendor
-// @access  Public
-router.get('/:vendorId', async (req, res) => {
+// GET /api/menus/:vendorId — public menu for a vendor
+router.get('/:vendorId', async (req, res, next) => {
   try {
-    const menuItems = await Menu.find({ vendorId: req.params.vendorId });
-    res.json(menuItems);
+    if (!mongoose.isValidObjectId(req.params.vendorId)) return res.json([]);
+    return res.json(await Menu.find({ vendorId: req.params.vendorId }));
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// @route   PUT /api/menus/:id
-// @desc    Update a menu item
-// @access  Private (Vendor only)
-router.put('/:id', protect, async (req, res) => {
+// PUT /api/menus/:id — update an item (owner only). Fields that are present are
+// applied as-is, so price 0 and an empty description are valid updates.
+router.put('/:id', protect, requireRole('vendor'), async (req, res, next) => {
   try {
-    const menuItem = await Menu.findById(req.params.id);
-
-    if (menuItem) {
-      menuItem.itemName = req.body.itemName || menuItem.itemName;
-      menuItem.description = req.body.description || menuItem.description;
-      menuItem.price = req.body.price || menuItem.price;
-      menuItem.category = req.body.category || menuItem.category;
-      menuItem.isAvailable = req.body.isAvailable !== undefined ? req.body.isAvailable : menuItem.isAvailable;
-
-      const updatedMenuItem = await menuItem.save();
-      res.json(updatedMenuItem);
-    } else {
-      res.status(404).json({ message: 'Menu item not found' });
+    const menuItem = await loadOwnedItem(req, res);
+    if (!menuItem) return undefined;
+    for (const field of EDITABLE) {
+      if (req.body[field] !== undefined) menuItem[field] = req.body[field];
     }
+    return res.json(await menuItem.save());
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    if (error.name === 'ValidationError') return res.status(400).json({ message: error.message });
+    return next(error);
   }
 });
 
-// @route   DELETE /api/menus/:id
-// @desc    Delete a menu item
-// @access  Private (Vendor only)
-router.delete('/:id', protect, async (req, res) => {
+// DELETE /api/menus/:id — delete an item (owner only)
+router.delete('/:id', protect, requireRole('vendor'), async (req, res, next) => {
   try {
-    const menuItem = await Menu.findById(req.params.id);
-
-    if (menuItem) {
-      await menuItem.deleteOne();
-      res.json({ message: 'Menu item removed' });
-    } else {
-      res.status(404).json({ message: 'Menu item not found' });
-    }
+    const menuItem = await loadOwnedItem(req, res);
+    if (!menuItem) return undefined;
+    await menuItem.deleteOne();
+    return res.json({ message: 'Menu item removed' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 

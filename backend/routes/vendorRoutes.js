@@ -1,6 +1,7 @@
 import express from 'express';
 import Vendor from '../models/Vendor.js';
 import { protect } from '../middleware/auth.js';
+import { sameId } from '../utils/ownership.js';
 
 const router = express.Router();
 
@@ -56,6 +57,10 @@ router.get('/user/:userId', protect, async (req, res) => {
 router.put('/:id', protect, async (req, res) => {
   try {
     const vendor = await Vendor.findById(req.params.id);
+
+    if (vendor && !sameId(vendor.userId, req.user._id)) {
+      return res.status(403).json({ message: 'You can only update your own vendor profile' });
+    }
 
     if (vendor) {
       vendor.businessName = req.body.businessName || vendor.businessName;

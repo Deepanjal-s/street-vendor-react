@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import Otp from '../models/Otp.js';
@@ -8,7 +9,14 @@ const router = express.Router();
 
 const normalizePhone = (phone) => String(phone || '').replace(/[^\d+]/g, '').trim();
 
-const generateOtp = () => String(Math.floor(100000 + Math.random() * 900000));
+// Cryptographically secure 6-digit code (Math.random is predictable).
+const generateOtp = () => String(crypto.randomInt(100000, 1000000));
+
+const MAX_ATTEMPTS = 5;
+
+// There is no SMS provider yet, so for demos the code can be returned in the
+// response. This must be switched on explicitly; it is never on by default.
+const echoOtp = () => process.env.OTP_DEV_ECHO === 'true';
 
 const generateToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, {
@@ -32,10 +40,7 @@ router.post('/otp/request', async (req, res) => {
     );
 
     // Dev-only: return OTP so you can test without SMS provider
-    const payload =
-      process.env.NODE_ENV === 'production'
-        ? { message: 'OTP sent' }
-        : { message: 'OTP sent (dev)', devOtp: code };
+    const payload = echoOtp() ? { message: 'OTP sent (dev)', devOtp: code } : { message: 'OTP sent' };
 
     return res.json(payload);
   } catch (error) {
@@ -58,19 +63,31 @@ router.post('/otp/verify', async (req, res) => {
     if (otpDoc.expiresAt.getTime() < Date.now())
       return res.status(400).json({ message: 'OTP expired. Please request again.' });
 
-    const ok = await bcrypt.compare(otp, otpDoc.codeHash);
-    otpDoc.attempts += 1;
-    await otpDoc.save();
+    // Count the attempt atomically *before* checking, so parallel guesses can't
+    // slip past the limit.
+    const counted = await Otp.findOneAndUpdate(
+      { _id: otpDoc._id, attempts: { $lt: MAX_ATTEMPTS } },
+      { $inc: { attempts: 1 } },
+      { new: true },
+    );
+    if (!counted) {
+      return res.status(429).json({ message: 'Too many wrong attempts. Please request a new OTP.' });
+    }
 
+    const ok = await bcrypt.compare(otp, otpDoc.codeHash);
     if (!ok) return res.status(400).json({ message: 'Invalid OTP' });
 
     await Otp.deleteOne({ phone });
 
     let user = await User.findOne({ phone });
+    if (user && user.role !== 'customer') {
+      // Phone OTP is only for customer checkout; staff accounts use email + password.
+      return res.status(403).json({ message: 'Please sign in with your email and password' });
+    }
     if (!user) {
       // Create a "customer" account behind the scenes (guest → verified customer)
       const guestEmail = `guest_${phone.replace(/[^\d]/g, '')}@guest.local`;
-      const randomPassword = `${Math.random().toString(36).slice(2)}${Date.now()}`;
+      const randomPassword = crypto.randomBytes(24).toString('hex');
 
       user = await User.create({
         name: name || 'Guest Customer',

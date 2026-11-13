@@ -33,8 +33,18 @@ A full-stack MERN application that connects customers with local street food ven
 ### Authentication & Security
 
 * JWT-based authentication
-* Role-based access control
-* Protected routes
+* Role-based access control with **ownership checks**: vendors can only edit their own stall and menu, customers only see their own orders, delivery partners only see ready or assigned orders
+* **Server-side pricing**: order totals are recomputed from the menu in the database, never trusted from the client
+* **Order state machine**: every status change is checked against who may move an order from which state (`backend/utils/orderStatus.js`), and riders claim orders atomically
+* Checkout OTP with a secure random code, a 5-attempt lockout and an explicit dev-only echo switch
+
+### Order lifecycle
+
+```
+pending ──vendor──▶ accepted ──vendor──▶ preparing ──vendor──▶ ready ──rider──▶ picked ──rider──▶ delivered
+   │                   │                     │
+   └─customer/vendor───┴───────vendor────────┴──────────▶ cancelled
+```
 
 ## Tech Stack
 
@@ -99,19 +109,22 @@ cd backend
 npm install
 ```
 
-Create a `.env` file:
-
-```env
-PORT=5000
-MONGODB_URI=your_mongodb_connection_string
-JWT_SECRET=your_secret_key
-```
+Copy `backend/.env.example` to `backend/.env` and fill in `MONGODB_URI` and `JWT_SECRET`.
+The server refuses to start without `JWT_SECRET`.
 
 Run the backend:
 
 ```bash
 npm run dev
 ```
+
+Run the API test suite (uses an in-memory MongoDB, no setup needed):
+
+```bash
+npm test
+```
+
+The tests cover authorization (cross-vendor edits, reading other customers' orders, status changes by the wrong role), server-side order pricing, OTP brute-force lockout, and a regression for a password double-hashing bug that locked users out after their profile was saved twice.
 
 ### Frontend Setup
 
