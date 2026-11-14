@@ -4,8 +4,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import Otp from '../models/Otp.js';
 import User from '../models/User.js';
+import { authLimiter } from '../middleware/rateLimit.js';
 
 const router = express.Router();
+const limiter = authLimiter();
 
 const normalizePhone = (phone) => String(phone || '').replace(/[^\d+]/g, '').trim();
 
@@ -24,7 +26,7 @@ const generateToken = (id) =>
   });
 
 // POST /api/auth/otp/request
-router.post('/otp/request', async (req, res) => {
+router.post('/otp/request', limiter, async (req, res) => {
   try {
     const phone = normalizePhone(req.body.phone);
     if (!phone) return res.status(400).json({ message: 'Phone is required' });
@@ -49,7 +51,7 @@ router.post('/otp/request', async (req, res) => {
 });
 
 // POST /api/auth/otp/verify
-router.post('/otp/verify', async (req, res) => {
+router.post('/otp/verify', limiter, async (req, res) => {
   try {
     const phone = normalizePhone(req.body.phone);
     const otp = String(req.body.otp || '').trim();

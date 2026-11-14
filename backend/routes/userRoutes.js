@@ -2,8 +2,10 @@ import express from 'express';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import jwt from 'jsonwebtoken';
+import { authLimiter } from '../middleware/rateLimit.js';
 
 const router = express.Router();
+const limiter = authLimiter();
 
 // Generate JWT Token
 const generateToken = (id) => {
@@ -15,7 +17,7 @@ const generateToken = (id) => {
 // @route   POST /api/users/register
 // @desc    Register a new user
 // @access  Public
-router.post('/register', async (req, res) => {
+router.post('/register', limiter, async (req, res) => {
   try {
     const { name, email, password, role, phone, address, businessName, description, cuisine, location } = req.body;
 
@@ -66,7 +68,7 @@ router.post('/register', async (req, res) => {
 // @route   POST /api/users/login
 // @desc    Login user
 // @access  Public
-router.post('/login', async (req, res) => {
+router.post('/login', limiter, async (req, res) => {
   try {
     const { email, password } = req.body;
 

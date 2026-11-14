@@ -4,6 +4,8 @@ import { beforeAll, afterAll, afterEach } from 'vitest';
 
 process.env.JWT_SECRET = 'test-secret';
 process.env.NODE_ENV = 'test';
+// The suite registers many users from one IP; rateLimit.test.js checks the limiter itself.
+process.env.AUTH_RATE_LIMIT = '100000';
 
 let mongo;
 beforeAll(async () => {

@@ -37,6 +37,7 @@ A full-stack MERN application that connects customers with local street food ven
 * **Server-side pricing**: order totals are recomputed from the menu in the database, never trusted from the client
 * **Order state machine**: every status change is checked against who may move an order from which state (`backend/utils/orderStatus.js`), and riders claim orders atomically
 * Checkout OTP with a secure random code, a 5-attempt lockout and an explicit dev-only echo switch
+* Per-IP rate limiting on login, registration and OTP endpoints (`AUTH_RATE_LIMIT`, default 20 per 15 minutes)
 
 ### Order lifecycle
 
