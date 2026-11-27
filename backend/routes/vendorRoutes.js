@@ -8,19 +8,19 @@ const router = express.Router();
 // @route   GET /api/vendors
 // @desc    Get all active vendors
 // @access  Public
-router.get('/', async (req, res) => {
+router.get('/', async (req, res, next) => {
   try {
     const vendors = await Vendor.find({ isActive: true }).populate('userId', 'name email phone');
     res.json(vendors);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
 // @route   GET /api/vendors/:id
 // @desc    Get vendor by ID
 // @access  Public
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req, res, next) => {
   try {
     const vendor = await Vendor.findById(req.params.id).populate('userId', 'name email phone');
     
@@ -30,14 +30,14 @@ router.get('/:id', async (req, res) => {
       res.status(404).json({ message: 'Vendor not found' });
     }
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
 // @route   GET /api/vendors/user/:userId
 // @desc    Get vendor by user ID
 // @access  Private
-router.get('/user/:userId', protect, async (req, res) => {
+router.get('/user/:userId', protect, async (req, res, next) => {
   try {
     const vendor = await Vendor.findOne({ userId: req.params.userId });
     
@@ -47,14 +47,14 @@ router.get('/user/:userId', protect, async (req, res) => {
       res.status(404).json({ message: 'Vendor profile not found' });
     }
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
 // @route   PUT /api/vendors/:id
 // @desc    Update vendor profile
 // @access  Private
-router.put('/:id', protect, async (req, res) => {
+router.put('/:id', protect, async (req, res, next) => {
   try {
     const vendor = await Vendor.findById(req.params.id);
 
@@ -75,7 +75,7 @@ router.put('/:id', protect, async (req, res) => {
       res.status(404).json({ message: 'Vendor not found' });
     }
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 

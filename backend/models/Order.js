@@ -41,10 +41,19 @@ const orderSchema = new mongoose.Schema({
   customerPhone: {
     type: String,
     default: ''
+  },
+  // Client-chosen key per checkout attempt (Idempotency-Key header); unique per customer when set.
+  idempotencyKey: {
+    type: String
   }
 }, {
   timestamps: true
 });
+
+orderSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 const Order = mongoose.model('Order', orderSchema);
 

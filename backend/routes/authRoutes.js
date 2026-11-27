@@ -26,7 +26,7 @@ const generateToken = (id) =>
   });
 
 // POST /api/auth/otp/request
-router.post('/otp/request', limiter, async (req, res) => {
+router.post('/otp/request', limiter, async (req, res, next) => {
   try {
     const phone = normalizePhone(req.body.phone);
     if (!phone) return res.status(400).json({ message: 'Phone is required' });
@@ -46,12 +46,12 @@ router.post('/otp/request', limiter, async (req, res) => {
 
     return res.json(payload);
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
 // POST /api/auth/otp/verify
-router.post('/otp/verify', limiter, async (req, res) => {
+router.post('/otp/verify', limiter, async (req, res, next) => {
   try {
     const phone = normalizePhone(req.body.phone);
     const otp = String(req.body.otp || '').trim();
@@ -67,8 +67,9 @@ router.post('/otp/verify', limiter, async (req, res) => {
 
     // Count the attempt atomically *before* checking, so parallel guesses can't
     // slip past the limit.
+    // Both steps are tied to this exact code (codeHash): a code re-issued meanwhile is a new challenge.
     const counted = await Otp.findOneAndUpdate(
-      { _id: otpDoc._id, attempts: { $lt: MAX_ATTEMPTS } },
+      { _id: otpDoc._id, codeHash: otpDoc.codeHash, attempts: { $lt: MAX_ATTEMPTS } },
       { $inc: { attempts: 1 } },
       { new: true },
     );
@@ -79,7 +80,10 @@ router.post('/otp/verify', limiter, async (req, res) => {
     const ok = await bcrypt.compare(otp, otpDoc.codeHash);
     if (!ok) return res.status(400).json({ message: 'Invalid OTP' });
 
-    await Otp.deleteOne({ phone });
+    // Consume atomically: of two parallel verifications with the right code only one deletes it and gets a token,
+    // and a newer code issued in between is left alone.
+    const consumed = await Otp.findOneAndDelete({ _id: otpDoc._id, codeHash: otpDoc.codeHash });
+    if (!consumed) return res.status(400).json({ message: 'OTP already used or replaced. Please request again.' });
 
     let user = await User.findOne({ phone });
     if (user && user.role !== 'customer') {
@@ -108,7 +112,7 @@ router.post('/otp/verify', limiter, async (req, res) => {
       token: generateToken(user._id),
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 

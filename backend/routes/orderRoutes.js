@@ -28,9 +28,19 @@ async function canView(user, order) {
 
 // POST /api/orders — place an order. Prices and the total are always taken from
 // the menu in the database; client-sent prices/totals are ignored.
+// Optional `Idempotency-Key` header: a retried or double-clicked checkout with the same key returns the first order
+// (200) instead of creating a second one.
 router.post('/', protect, async (req, res, next) => {
+  const idempotencyKey = req.get('Idempotency-Key');
   try {
     const { vendorId, items, deliveryAddress, customerPhone } = req.body;
+    if (idempotencyKey !== undefined && !/^[\w-]{8,100}$/.test(idempotencyKey)) {
+      return res.status(400).json({ message: 'Idempotency-Key must be 8-100 letters, digits, "-" or "_"' });
+    }
+    if (idempotencyKey) {
+      const existing = await Order.findOne({ userId: req.user._id, idempotencyKey });
+      if (existing) return res.status(200).json(existing);
+    }
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: 'No order items' });
@@ -68,9 +78,19 @@ router.post('/', protect, async (req, res, next) => {
       deliveryAddress,
       customerPhone: customerPhone || req.user.phone || '',
       status: 'pending',
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
     return res.status(201).json(order);
   } catch (error) {
+    if (error.code === 11000 && idempotencyKey) {
+      // A parallel request with the same key won the race: answer with its order.
+      try {
+        const existing = await Order.findOne({ userId: req.user._id, idempotencyKey });
+        if (existing) return res.status(200).json(existing);
+      } catch (lookupError) {
+        return next(lookupError);
+      }
+    }
     if (error.name === 'ValidationError') return res.status(400).json({ message: error.message });
     return next(error);
   }
@@ -171,8 +191,15 @@ router.put('/:id/status', protect, requireRole('customer', 'vendor', 'delivery')
       return res.json(claimed);
     }
 
-    order.status = next_;
-    return res.json(await order.save());
+    // Apply the change only if nobody moved the order since we read it (e.g. a customer cancelling while the
+    // vendor accepts); otherwise the later write would silently undo the earlier one.
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, status: order.status },
+      { status: next_ },
+      { new: true, runValidators: true },
+    );
+    if (!updated) return res.status(409).json({ message: 'The order changed meanwhile. Reload and try again.' });
+    return res.json(updated);
   } catch (error) {
     return next(error);
   }

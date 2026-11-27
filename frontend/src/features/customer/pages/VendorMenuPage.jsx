@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   createOrder,
@@ -8,6 +8,13 @@ import {
   verifyCheckoutOtp,
 } from '../../../services/api';
 import MenuItemCard from '../ui/MenuItemCard';
+
+// crypto.randomUUID needs a secure context (https or localhost); a LAN http address has only getRandomValues.
+const newOrderKey = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
 
 const VendorMenuPage = () => {
   const { vendorId } = useParams();
@@ -24,6 +31,13 @@ const VendorMenuPage = () => {
   const [otp, setOtp] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
   const [devOtp, setDevOtp] = useState('');
+  const [placing, setPlacing] = useState(false);
+  // One key per checkout attempt: a double click or a retry after a lost response returns the same order
+  // instead of creating a second one. Changed cart or delivery details make a new attempt.
+  const orderKey = useRef(null);
+  useEffect(() => {
+    orderKey.current = null;
+  }, [cart, deliveryAddress, customerPhone]);
 
   useEffect(() => {
     const loadVendorAndMenu = async () => {
@@ -87,7 +101,9 @@ const VendorMenuPage = () => {
       customerPhone,
     };
 
-    await createOrder(orderData);
+    if (!orderKey.current) orderKey.current = newOrderKey();
+    await createOrder(orderData, orderKey.current);
+    orderKey.current = null;
     alert('Order placed successfully!');
     navigate('/my-orders');
   };
@@ -142,6 +158,7 @@ const VendorMenuPage = () => {
   };
 
   const handlePlaceOrder = async () => {
+    if (placing) return;
     if (cart.length === 0) {
       alert('Please add items to cart');
       return;
@@ -155,10 +172,13 @@ const VendorMenuPage = () => {
     const token = localStorage.getItem('token');
     if (token) {
       try {
+        setPlacing(true);
         await placeOrderAuthed();
       } catch (error) {
         console.error('Error placing order:', error);
         alert(error.message || 'Failed to place order. Please try again.');
+      } finally {
+        setPlacing(false);
       }
       return;
     }
@@ -305,9 +325,9 @@ const VendorMenuPage = () => {
                   className="btn-success"
                   onClick={handlePlaceOrder}
                   style={{ width: '100%' }}
-                  disabled={otpLoading}
+                  disabled={otpLoading || placing}
                 >
-                  {otpLoading ? 'Sending OTP...' : 'Place Order'}
+                  {placing ? 'Placing order...' : otpLoading ? 'Sending OTP...' : 'Place Order'}
                 </button>
               )}
             </>

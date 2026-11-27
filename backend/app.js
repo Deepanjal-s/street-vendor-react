@@ -30,10 +30,18 @@ app.get('/', (req, res) => {
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  const statusCode = res.statusCode === 200 ? 500 : res.statusCode;
+  // Client mistakes are 400s, not server errors: unparsable JSON (body-parser sets err.status) and ids that
+  // aren't ObjectIds (Mongoose CastError).
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ message: 'Malformed JSON body' });
+  if (err.name === 'CastError') return res.status(400).json({ message: `Invalid ${err.path || 'id'}` });
+  if (err.name === 'ValidationError') return res.status(400).json({ message: err.message });
+  const fromErr = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : null;
+  const statusCode = fromErr ?? (res.statusCode === 200 ? 500 : res.statusCode);
+  const dev = process.env.NODE_ENV === 'development';
   res.status(statusCode).json({
-    message: err.message,
-    stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
+    // Internal error details (database messages etc.) stay out of production responses.
+    message: statusCode >= 500 && !dev ? 'Server error' : err.message,
+    stack: dev ? err.stack : undefined,
   });
 });
 

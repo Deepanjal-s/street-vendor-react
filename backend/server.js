@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import connectDB from './config/db.js';
 import app from './app.js';
+import Order from './models/Order.js';
 
 dotenv.config();
 
@@ -10,6 +11,8 @@ if (!process.env.JWT_SECRET) {
 }
 
 await connectDB();
+// The checkout idempotency key relies on a unique index; build it before taking requests.
+await Order.init();
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {

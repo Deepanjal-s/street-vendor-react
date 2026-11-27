@@ -76,10 +76,10 @@ export const deleteMenuItem = async (id) => {
 };
 
 // Order APIs
-export const createOrder = async (orderData) => {
+export const createOrder = async (orderData, idempotencyKey) => {
   return apiFetch('/orders', {
     method: 'POST',
-    headers: getAuthHeaders(),
+    headers: idempotencyKey ? { ...getAuthHeaders(), 'Idempotency-Key': idempotencyKey } : getAuthHeaders(),
     body: JSON.stringify(orderData),
   });
 };
