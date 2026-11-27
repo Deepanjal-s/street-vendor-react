@@ -1,10 +1,40 @@
 # 🍔 HyperLocal Food Delivery Platform
 
-A full-stack MERN application that connects customers with local street food vendors and delivery partners. The platform allows customers to browse vendors, place orders, while vendors can manage their menus and delivery partners can handle deliveries.
+[![CI](https://github.com/Deepanjal-s/street-vendor-react/actions/workflows/ci.yml/badge.svg)](https://github.com/Deepanjal-s/street-vendor-react/actions/workflows/ci.yml)
 
-## Live Demo
+**A MERN app where customers order from local street-food stalls, vendors run their menu and orders, and delivery
+riders pick up and deliver, with role checks, server-side pricing and an order state machine enforced by the API.**
 
-🔗 **Live Application:** https://street-vendor-react-ctae.vercel.app/
+🔗 **Live:** https://street-vendor-react-ctae.vercel.app/ (frontend on Vercel, API on Render)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  C[React + Vite client] -->|JWT, Idempotency-Key| A[Express API]
+  A --> M[(MongoDB via Mongoose)]
+  C -->|guest checkout| O[OTP request / verify] --> A
+  V[Vendor dashboard] -->|menu, accept, prepare, ready| A
+  R[Rider dashboard] -->|claim ready order, picked, delivered| A
+```
+
+Login, register and both OTP endpoints sit behind a per-IP rate limiter. Every order status change goes through one
+state machine (`backend/utils/orderStatus.js`) as a single conditional database update.
+
+## Security & reliability fixes
+
+Each API fix has a regression test in `backend/test/`.
+
+| Issue | Fix | Test |
+|---|---|---|
+| NoSQL injection at login: a query object such as `{"$ne": ""}` was accepted as the email | Credentials must be strings, else 400 | `hardening.test.js` (login and register only accept text credentials) |
+| Two parallel status changes (e.g. cancel + accept) could both succeed | Status set by one conditional update; the losing request gets **409** (tested for cancel vs accept) | `hardening.test.js` (order status changes are atomic) |
+| Two parallel verifications could both get a token from one OTP code, and a verification racing a resend could consume the new code | Code consumed atomically by id + hash; only the newest is valid; 5-attempt lockout | `hardening.test.js`, `otp.test.js` |
+| A double-clicked or retried checkout created duplicate orders | Optional `Idempotency-Key` header + a unique index per customer (built at startup); the checkout button is also disabled while submitting | `hardening.test.js` (checkout idempotency) |
+| Internal error messages (e.g. from the database) leaked in 500 responses; malformed JSON or vendor ids gave 500 | 400 for malformed JSON and vendor ids; 500 bodies say only "Server error" outside development | `hardening.test.js` (bad input is a 400, not a 500) |
+| Unlimited login / register / OTP attempts | Per-IP rate limit (`AUTH_RATE_LIMIT`, default 20 per 15 min), 429 | `rateLimit.test.js` |
+| Vendors could edit other vendors' menus, customers could read others' orders, totals came from the client | Ownership checks and server-side pricing | `authorization.test.js` |
+| Saving a user twice re-hashed the password and locked them out | Hash only when the password changes | `user.test.js` |
 
 ## Features
 
@@ -33,10 +63,10 @@ A full-stack MERN application that connects customers with local street food ven
 ### Authentication & Security
 
 * JWT-based authentication
-* Role-based access control with **ownership checks**: vendors can only edit their own stall and menu, customers only see their own orders, delivery partners only see ready or assigned orders
+* Role-based access control with **ownership checks**: vendors can only edit their own stall and menu, customers only see their own orders, delivery partners see ready orders and the ones assigned to them
 * **Server-side pricing**: order totals are recomputed from the menu in the database, never trusted from the client
 * **Order state machine**: every status change is checked against who may move an order from which state (`backend/utils/orderStatus.js`), and riders claim orders atomically
-* Checkout OTP with a secure random code, a 5-attempt lockout and an explicit dev-only echo switch
+* Checkout OTP with a secure random code, a 5-attempt lockout and an explicit echo switch for demos (`OTP_DEV_ECHO=true`; there is no SMS provider yet)
 * Per-IP rate limiting on login, registration and OTP endpoints (`AUTH_RATE_LIMIT`, default 20 per 15 minutes)
 
 ### Order lifecycle
@@ -46,6 +76,8 @@ pending ──vendor──▶ accepted ──vendor──▶ preparing ──ven
    │                   │                     │
    └─customer/vendor───┴───────vendor────────┴──────────▶ cancelled
 ```
+
+A vendor can also move an order straight from accepted to ready.
 
 ## Tech Stack
 
@@ -80,14 +112,14 @@ pending ──vendor──▶ accepted ──vendor──▶ preparing ──ven
 ```text
 backend/
 ├── config/
-├── controllers/
 ├── middleware/
 ├── models/
 ├── routes/
 
 frontend/
 ├── src/
-│   ├── assets/
+│   ├── features/   (auth, customer, vendor, delivery, home, shared)
+│   ├── lib/        (API client)
 │   ├── pages/
 │   ├── services/
 │   ├── App.jsx
@@ -110,7 +142,8 @@ cd backend
 npm install
 ```
 
-Copy `backend/.env.example` to `backend/.env` and fill in `MONGODB_URI` and `JWT_SECRET`.
+Copy `backend/.env.example` to `backend/.env` and fill in `MONGODB_URI` and `JWT_SECRET`. Set `OTP_DEV_ECHO=true` locally so guest checkout can show the OTP
+(there is no SMS provider); leave it off anywhere real users exist.
 The server refuses to start without `JWT_SECRET`.
 
 Run the backend:
@@ -119,13 +152,14 @@ Run the backend:
 npm run dev
 ```
 
-Run the API test suite (uses an in-memory MongoDB, no setup needed):
+Run the API test suite (mongodb-memory-server downloads a MongoDB binary on first run; no database install needed):
 
 ```bash
 npm test
 ```
 
-The tests cover authorization (cross-vendor edits, reading other customers' orders, status changes by the wrong role), server-side order pricing, OTP brute-force lockout, and a regression for a password double-hashing bug that locked users out after their profile was saved twice.
+39 tests (Vitest + Supertest against an in-memory MongoDB). CI runs them, plus the frontend lint and build, on every
+push to `main` and every pull request (`.github/workflows/ci.yml`).
 
 ### Frontend Setup
 
@@ -134,7 +168,7 @@ cd frontend
 npm install
 ```
 
-Create a `.env` file:
+`frontend/.env` points at the deployed API. For a local API, create `frontend/.env.local` (it overrides `.env`):
 
 ```env
 VITE_API_URL=http://localhost:5000/api
@@ -150,10 +184,9 @@ npm run dev
 
 * Payment gateway integration
 * Reviews and ratings
-* Search and filtering
 * Image upload support
 * Real-time order tracking
-* Location-based vendor discovery
+* Map / distance-based vendor discovery (the vendor list already filters by name, cuisine and location text)
 
 ## Author
 
