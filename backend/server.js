@@ -1,9 +1,7 @@
-import dotenv from 'dotenv';
+import 'dotenv/config'; // first, so modules that read process.env at import time see .env
 import connectDB from './config/db.js';
 import app from './app.js';
 import Order from './models/Order.js';
-
-dotenv.config();
 
 if (!process.env.JWT_SECRET) {
   console.error('JWT_SECRET is not set. Refusing to start.');
